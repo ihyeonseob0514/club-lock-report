@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>동시 신청 막기 보고서</title>
+  <style>
+    body { margin: 0; padding: 32px 16px; font-family: "Pretendard", "Noto Sans KR", sans-serif; background: #f3f1fb; color: #1f1d2b; line-height: 1.7; }
+    main { max-width: 760px; margin: 0 auto; }
+    section { background: #fff; border-radius: 16px; padding: 20px 24px; margin-bottom: 18px; box-shadow: 0 6px 20px rgba(40, 20, 120, 0.06); }
+    h1 { margin: 0 0 4px; }
+    h2 { margin-top: 0; font-size: 19px; color: #6c4cf1; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 10px; background: #6c4cf1; color: #fff; text-decoration: none; font-weight: 700; }
+    .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .compare img { width: 100%; border: 1px solid #e4e1ef; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border: 1px solid #e4e1ef; padding: 8px; text-align: left; vertical-align: top; }
+    th { background: #ece7fe; }
+    pre { background: #1f1d2b; color: #f3f1fb; padding: 14px; border-radius: 10px; overflow-x: auto; font-size: 13px; }
+    @media (max-width: 600px) { .compare { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <section>
+      <h1>🎯 동아리 신청 : 동시 신청 막기 보고서</h1>
+      <p>작성자 : 개구리만세</p>
+      <a class="btn" href="https://script.google.com/a/macros/sungil-i.kr/s/AKfycbwsagQQlHqTFb2Idzf3CvU8vs-Y6873lVmMClWvfJOC8cHn85aOxvVzDT-hNx33Bzu02Q/exec" target="_blank">내 동아리 신청 서비스 열기</a>
+    </section>
+
+    <section>
+      <h2>1. 무슨 문제가 있었나?</h2>
+      <p>정원이 3명임에도 불구하고 동시 신청 시 4명이 저장되며 성공은 5명이 되는 문제가 발생했다.</p>
+      <p>이 문제를 부르는 용어 : 경쟁상태</p>
+    </section>
+
+    <section>
+      <h2>2. 해결 아이디어</h2>
+      <p>
+        내 아이디어 : 신청을 버퍼에 담고 순차 처리한다.<br><br>
+        AI의 아이디어 : 줄세우기, 확인부터 저장을 하나의 구간으로 묶고 구간에는 한번에 한 요청만 들어가게 하며, 나머지는 앞사람이 끝날때까지 기다렸다가 갱신된 시트를 읽게 한다. <br><br>
+        내 말로 비유 : 공공 화장실의 변기칸처럼 한명이 들어가 문을 잠그고,<br> 다음 사람은 그 한 명이 나올 때까지 기다린뒤 들어가는 식의 방법을 사용한다.
+        <br><br>
+        스크립트에서 사용하는 기능 : LockService 가 위에 해당하는 역할을 한다.
+      </p>
+    </section>
+
+    <section>
+      <h2>3. 코드로는 이렇게</h2>
+      <pre><code>      <pre><code>function applyClub(form) {
+  // (1) 입력값 검사 - 시트를 안 보므로 락 밖에서 먼저 처리
+  const studentId = String(form.studentId || '').trim();
+  const name      = String(form.name || '').trim();
+  const clubName  = String(form.club || '').trim();
+
+  if (!/^\d{5}$/.test(studentId))          throw new Error('학번은 숫자 5자리로 입력하세요. (예: 20315)');
+  if (name.length &lt; 2 || name.length &gt; 10) throw new Error('이름은 2~10자로 입력하세요.');
+
+  // 🔒 잠금 얻기 : 모든 사용자가 한 줄로 서도록 스크립트 락 사용
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {                     // 최대 20초 대기
+    throw new Error('신청자가 많습니다. 잠시 후 다시 시도해 주세요.');
+  }
+
+  try {
+    // (2) 읽기 + 확인 - 앞사람의 저장이 끝난 뒤의 최신 시트를 읽음
+    const club = readClubs_().find(c =&gt; c.name === clubName);
+    if (!club) throw new Error('없는 동아리입니다.');
+
+    const applies = readApplies_();
+
+    const mine = applies.find(r =&gt; r[APPLY.STUDENT_ID] === studentId);
+    if (mine) throw new Error('이미 "' + mine[APPLY.CLUB] + '" 동아리에 신청했습니다. 한 사람은 한 동아리만 신청할 수 있어요.');
+
+    const count = applies.filter(r =&gt; r[APPLY.CLUB] === clubName).length;
+    if (count &gt;= club.capacity) throw new Error('"' + clubName + '" 동아리는 정원이 다 찼습니다.');
+
+    if (SLOW_MODE) Utilities.sleep(3000);         // 🔬 실험용 : 락 안이라 틈이 있어도 끼어들 수 없음
+
+    // (3) 저장
+    const time = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss.SSS');
+    getSheet_(SHEET_APPLY).appendRow([time, studentId, toSafe_(name), clubName]);
+
+    SpreadsheetApp.flush();                       // 락을 풀기 전에 저장을 시트에 확정
+  } finally {
+    lock.releaseLock();                           // 🔓 오류가 나도 반드시 반납
+  }
+
+  return getClubs();                              // 최신 인원을 돌려줌 (락 밖)
+}</code></pre></code></pre>
+      <table>
+        <tr><th>코드</th><th>하는 일</th><th>없으면?</th></tr>
+        <tr><td>getScriptLock()</td><td>모든 사용자가 사용하는 자물쇠를 하나 가져온다.</td><td>잠글 수 없어, 동시 신청 시 정원이 넘치게 된다.</td></tr>
+        <tr><td>tryLock / waitLock</td><td>자물쇠를 얻기 위해 시도하거나 대기한다.</td><td>자물쇠를 가져왔지만 실제로 잠그진 않아 자물쇠가 없는 것과 동일하게 동시 신청 시 정원이 넘치게 된다.</td></tr>
+        <tr><td>잠금 안에서 다시 읽기</td><td>앞사람의 작업(저장)이 끝난 후 최신 정보를 읽어온다.</td><td>옛 데이터를 읽어와 정원이 초과되었음에도 신청이 가능해진다.</td></tr>
+        <tr><td>flush()</td><td>변경사항(저장)을 시트에 반영한다.</td><td>변경사항(저장)이 반영되지 않아 다른 사용자에게 보여지지 않는다.</td></tr>
+        <tr><td>finally + releaseLock()</td><td>항상 자물쇠를 해제한다.</td><td>자물쇠가 해제되지 않아 다른 사용자가 대기하게 된다.</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>4. 실험 결과 : 잠금 전 vs 잠금 후</h2>
+      <div class="compare">
+        <figure><img src="before.png" alt="잠금 전 신청 시트"><figcaption>잠금 전 : 4/3</figcaption></figure>
+        <figure><img src="after.png" alt="잠금 후 신청 시트"><figcaption>잠금 후 : 3/3</figcaption></figure>
+      </div>
+      <p>잠금으로 얻은 것 / 잃은 것 : 잠금으로 인해 처리 속도가 느려졌지만 정원은 정확하게 지켜진다.</p>
+    </section>
+
+    <section>
+      <h2>5. 화면과 서버의 역할</h2>
+      <p>화면은 학생이 정보를 보고 신청을 하는 곳이고, 서버는 실제로 신청을 최종 처리하는 곳이다.<BR>
+    </p>
+    </section>
+
+    <section>
+      <h2>6. AI 활용 기록</h2>
+      <p><b>도움이 된 프롬프트 1</b> : 정원이 3명인데 왜 더 많이 저장되었는지 알려주고, 이런 문제를 부르는 용어를 알려줘(코드와 시트 사진을 함께 첨부함)<br>왜 좋았나 : 코드와 시트 사진을 함께 첨부하여 AI가 정확한 원인을 파악할 수 있었으며, 이를 통해 경쟁 상태라는 용어를 알게되었다.</p>
+      <p><b>도움이 된 프롬프트 2</b> : 앞선 대화에 따라 경쟁상태를 해결할 수 있는 아이디어를 주되 코드는 포함하지 말아줘 <br>왜 좋았나 : 코드를 받지 않은 채 아이디어만 제공 받아 직접 생각해보며 코드를 이해하는 시간을 가질 수 있었다.</p>
+      <p><b>AI 코드에서 고친 부분</b> : AI가 제공한 applyClub 코드를 붙여넣었으나 화면에 불러오기 실패가 뜨는 현상이 발생했다. 원인은 기존 코드를 대체할 때 관계 없는 코드가 함께 지워졌기 때문으로, 빠진 코드를 다시 채워넣은 후 해결되었다.</p>
+    </section>
+  </main>
+</body>
+</html>
